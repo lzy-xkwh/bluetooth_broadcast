@@ -42,19 +42,12 @@ public class AutoBluetoothReceiver extends BroadcastReceiver {
         String source = (name + " " + address).toLowerCase(Locale.US);
         if (trigger.length() > 0 && !source.contains(trigger)) return;
 
-        try {
-            Intent service = new Intent(context, KeyBroadcastService.class);
-            service.setAction(KeyBroadcastService.ACTION_UNLOCK);
-            context.startService(service);
+        if (ServiceStart.startOrAlarm(context, KeyBroadcastService.ACTION_UNLOCK, "bluetooth_acl")) {
             prefs.edit()
                     .putLong("lastBluetoothUnlockAt", now)
                     .putString("lastBluetoothSource", source)
                     .apply();
-        } catch (RuntimeException e) {
-            prefs.edit()
-                    .putString("lastBluetoothStartError", safeMessage(e))
-                    .putLong("lastBluetoothStartErrorAt", now)
-                    .apply();
+        } else {
             NotificationWatchdogReceiver.scheduleSoon(context);
         }
     }
@@ -63,10 +56,4 @@ public class AutoBluetoothReceiver extends BroadcastReceiver {
         return value == null ? "" : value.replaceAll("[^0-9a-fA-F]", "").toUpperCase(Locale.US);
     }
 
-    private static String safeMessage(Throwable error) {
-        String message = error.getMessage();
-        return message == null || message.length() == 0
-                ? error.getClass().getSimpleName()
-                : error.getClass().getSimpleName() + ": " + message;
-    }
 }

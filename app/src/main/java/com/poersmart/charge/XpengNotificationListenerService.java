@@ -1,7 +1,6 @@
 package com.poersmart.charge;
 
 import android.app.Notification;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -50,26 +49,9 @@ public class XpengNotificationListenerService extends NotificationListenerServic
     }
 
     private boolean startKeyService(String action) {
-        try {
-            Intent service = new Intent(this, KeyBroadcastService.class);
-            service.setAction(action);
-            startService(service);
-            return true;
-        } catch (RuntimeException e) {
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putString("lastAutomationStartError", safeMessage(e))
-                    .putLong("lastAutomationStartErrorAt", System.currentTimeMillis())
-                    .apply();
-            NotificationWatchdogReceiver.scheduleSoon(this);
-            return false;
-        }
-    }
-
-    private static String safeMessage(Throwable error) {
-        String message = error.getMessage();
-        return message == null || message.length() == 0
-                ? error.getClass().getSimpleName()
-                : error.getClass().getSimpleName() + ": " + message;
+        // Android 8+ 后台不允许 startService，Android 12+ 还不允许后台随意起前台服务；
+        // 这里统一走 ServiceStart，失败时用精确闹钟兜底拉起。
+        return ServiceStart.startOrAlarm(this, action, "notification_listener");
     }
 
     private static String notificationText(StatusBarNotification sbn) {

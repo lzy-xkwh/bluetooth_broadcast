@@ -9,9 +9,36 @@
 - 输出文件：`build/apk/poersmart-car-key.apk`
 - 包名：`com.poersmart.charge`
 - 应用名：`桩小易蓝牙钥匙`
-- 当前版本：`1.6.9-car-key`
+- 当前版本：`1.7.0-magic11`（适配荣耀 MagicOS 11 / Android 17）
 - SHA256：见 `build/apk/poersmart-car-key.apk.sha256`
 - 签名：Release 使用 GitHub Secrets 中的固定签名；本地未配置时会生成开发签名
+
+## MagicOS 11 适配说明
+
+`v1.7.0-magic11` 针对荣耀 MagicOS 11（Android 17，API 37）做了适配：
+
+- `targetSdkVersion` 由 23 提升到 36（Android 16）。Android 15 起系统会拒绝安装 `targetSdk < 24` 的应用，旧版本在 MagicOS 11 上会出现装不上或装完即闪退。
+- 常驻服务声明 `foregroundServiceType="connectedDevice|specialUse"` 并申请 `FOREGROUND_SERVICE_CONNECTED_DEVICE`。Android 14+ 起前台服务必须带类型，否则服务起不来；未授予蓝牙权限时自动改用 `specialUse` 兜底，避免崩溃。
+- 通知改用通知渠道“蓝牙钥匙常驻状态”；自定义通知布局压缩到 Android 12+ 模板允许的 48dp 高度内，并固定浅色背景 + 深色文字，避免 MagicOS 深色主题/液态玻璃主题下看不清。
+- Android 8+ 后台不能直接 `startService`，Android 12+ 后台不能随意创建前台服务：桌面小组件改用 `PendingIntent.getForegroundService`，其余后台入口（通知监听、车载蓝牙、开机、巡检）统一走 `ServiceStart` 降级链，依次尝试前台服务 → 普通服务 → 闹钟延迟拉起（有“闹钟和提醒”权限时用精确闹钟，否则用普通闹钟）。
+- 新增 JobScheduler 持久化周期任务作为第二条自恢复通道（JobService 不在 Android 12+ 的前台服务豁免清单里，未关闭电池优化时可能拉不起来，失败会自动转交闹钟通道）；6 小时健康检查在允许“闹钟和提醒”后改用精确闹钟，MagicOS 深度待机下更准时；1 分钟快速恢复仍用普通闹钟，避免 Doze 下的精确闹钟限频。
+- 桌面小组件按钮改用 `PendingIntent.getForegroundService`，点击后能合法拉起常驻服务。
+- 广播开始后申请 15 秒 `PARTIAL_WAKE_LOCK`，锁屏/深度待机时也能按时在 10 秒后停止广播。
+- 界面适配 Android 15+ 强制 edge-to-edge：状态栏、导航栏、输入法内边距自动留白，状态栏图标固定为深色。
+- 首页新增“系统保活与权限（MagicOS 11）”区块，可一键跳转到荣耀启动管理、电池优化、闹钟和提醒、应用通知设置、应用详情页。
+- 状态区新增“电池优化 / 精确闹钟”状态，以及“最近后台启动异常 / 后台启动降级 / 最近前台服务异常”三类诊断信息，方便确认保活配置是否生效。
+
+### MagicOS 11 上必须手动完成的设置
+
+系统不允许 App 自己查询或修改这些开关，需要手动在设置里完成（App 首页提供了跳转按钮）：
+
+1. **应用启动管理**：设置 → 应用 → 应用启动管理 → “桩小易蓝牙钥匙” → 关闭“自动管理”，并打开“允许自启动”“允许关联启动”“允许后台活动”。
+2. **电池优化**：设置 → 电池 → 更多电池设置 → 电池优化 → 设为“不允许”（或点首页“设置电池优化为不限制”）。
+3. **闹钟和提醒**：点首页“允许闹钟和提醒（后台自恢复）”，MagicOS 深度待机下自恢复才会准时。
+4. **通知与通知使用权**：通知管理里允许本应用通知，不要设为“静默通知”；通知使用权保持开启。
+5. **最近任务加锁**：在最近任务卡片下拉加锁，避免一键清理把常驻服务清掉。
+
+完成后回到 App，状态区应能看到“电池优化：已忽略”“精确闹钟：已允许”“服务自恢复：已启用”。
 
 ## 已实现功能
 
@@ -70,6 +97,7 @@ adb install -r /root/wxre/wx_standalone_apk/build/apk/poersmart-car-key.apk
 - `停止广播`：立即停止当前广播。
 - `检测蓝牙广播能力`：检查当前设备是否支持 BLE advertiser。
 - `刷新常驻通知`：保存当前配置并刷新通知栏状态。
+- `系统保活与权限（MagicOS 11）`：打开自启动管理、设置电池优化为不限制、允许闹钟和提醒、打开本应用通知设置、打开应用详情页。
 
 充电桩 MAC、Key、设备类型在下方“充电桩信息”区域维护。进入 App 时不会自动弹出输入框，需要修改时再点对应输入项。
 修改充电桩信息后，点击 `保存配置`，页面会显示 `已保存 MAC：...` 用来确认当前保存值。
@@ -223,6 +251,16 @@ App 还会每 6 小时安排一次轻量服务健康检查。即使厂商系统�
 
 ## 常见问题
 
+### MagicOS 11 上安装失败或提示不兼容
+
+老版本 `targetSdkVersion` 是 23（Android 6.0），Android 15 起安装器会直接拦截 `targetSdk < 24` 的包。
+安装 `v1.7.0-magic11` 即可；如果是从旧版本覆盖安装，请确认两个 APK 使用同一把签名（GitHub Release 走的固定签名可以覆盖安装）。
+
+### 常驻通知在 MagicOS 11 上一段时间就消失
+
+按“MagicOS 11 上必须手动完成的设置”做完五项后，再看状态区是否显示“电池优化：已忽略”“精确闹钟：已允许”。
+状态区出现“最近后台启动异常 / 后台启动降级 / 最近前台服务异常”时，把那一行内容贴出来可以快速定位是权限没给还是被系统拦截。
+
 ### 收到自动化通知后没有自动解锁
 
 按顺序检查：
@@ -296,6 +334,10 @@ App 还会每 6 小时安排一次轻量服务健康检查。即使厂商系统�
 - 通知显示权限：Android 13 及以上用于显示常驻服务状态。
 - 前台服务：用于保持常驻状态通知和执行短时广播。
 - 通知使用权：仅用于读取系统通知标题/正文，识别 `POER_UNLOCK_CHARGER` 关键词。
+- 前台服务（connectedDevice / specialUse）：Android 14+ 必需的常驻服务类型声明。
+- 忽略电池优化：用于把本应用加入系统电池优化白名单，减少 MagicOS 后台限制。
+- 闹钟和提醒（精确闹钟）：用于后台自恢复准时拉起常驻服务；未授权时自动退回普通闹钟。
+- 唤醒锁：仅在 10 秒广播期间短暂持有，确保锁屏/待机时能按时停止广播。
 
 通知监听逻辑只做关键词匹配，不上传数据，不依赖网络。
 
@@ -304,20 +346,24 @@ App 还会每 6 小时安排一次轻量服务健康检查。即使厂商系统�
 构建命令：
 
 ```bash
-/root/wxre/wx_standalone_apk/build_minimal.sh
+./build_minimal.sh
 ```
+
+脚本会自动寻找 `platforms/android-36/android.jar` 与 `build-tools/36.0.0`，也可以用 `ANDROID_JAR`、`BUILD_TOOLS` 环境变量显式指定。
+构建改用 `aapt2` 编译资源 + `d8` 生成 dex，不再使用已废弃的 `aapt` + `dx`。
+在 arm64 主机上如果 `aapt2`/`zipalign` 无法直接执行，脚本会自动通过 `qemu-x86_64-static` 包装运行（需要 `QEMU_LD_PREFIX` 指向一份 x86_64 sysroot）。
 
 构建输出：
 
 ```text
-/root/wxre/wx_standalone_apk/build/apk/poersmart-car-key.apk
+build/apk/poersmart-car-key.apk
 ```
 
 校验 APK：
 
 ```bash
-/usr/lib/android-sdk/build-tools/debian/apksigner verify --verbose /root/wxre/wx_standalone_apk/build/apk/poersmart-car-key.apk
-/usr/lib/android-sdk/build-tools/debian/aapt dump badging /root/wxre/wx_standalone_apk/build/apk/poersmart-car-key.apk
+apksigner verify --verbose build/apk/poersmart-car-key.apk
+aapt2 dump badging build/apk/poersmart-car-key.apk
 ```
 
 ## 设计参考

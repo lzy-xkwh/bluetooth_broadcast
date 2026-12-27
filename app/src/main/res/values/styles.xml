@@ -4,5 +4,8 @@
         <item name="android:windowActionBar">false</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#4f7a92</item>
+        <!-- 界面是浅色背景，状态栏/导航栏图标必须用深色，否则 Android 15+ 强制 edge-to-edge 后看不见 -->
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

@@ -15,11 +15,9 @@ public class BootReceiver extends BroadcastReceiver {
         }
 
         NotificationWatchdogReceiver.schedule(context);
-        try {
-            Intent service = new Intent(context, KeyBroadcastService.class);
-            service.setAction(KeyBroadcastService.ACTION_SHOW);
-            context.startService(service);
-        } catch (RuntimeException ignored) {
+        WatchdogJobService.schedule(context);
+        // Android 8+ 开机后不能直接 startService，必须走 startForegroundService
+        if (!ServiceStart.start(context, KeyBroadcastService.ACTION_SHOW, "boot")) {
             NotificationWatchdogReceiver.scheduleSoon(context);
         }
     }

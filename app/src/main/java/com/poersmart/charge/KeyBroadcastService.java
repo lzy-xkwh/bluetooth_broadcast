@@ -1,6 +1,8 @@
 package com.poersmart.charge;
 
 import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
@@ -13,10 +15,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.widget.RemoteViews;
 import android.widget.Toast;
 
@@ -28,16 +32,22 @@ public class KeyBroadcastService extends Service {
     static final String ACTION_STOP_CHARGE = "com.poersmart.charge.action.STOP_CHARGE";
     static final String ACTION_STOP_BROADCAST = "com.poersmart.charge.action.STOP_BROADCAST";
 
+    static final String CHANNEL_ID = "poersmart_key_status";
+
     private static final String PREFS = "poersmart_key";
     private static final int NOTIFICATION_ID = 7;
     private static final int BROADCAST_MS = 10000;
+    private static final int WAKE_LOCK_TIMEOUT_MS = 15000;
     private static final String APP_TITLE = "桩小易蓝牙钥匙";
     private static final String PERMISSION_BLUETOOTH_ADVERTISE = "android.permission.BLUETOOTH_ADVERTISE";
     private static final String PERMISSION_BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT";
+    // ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE（Android 14 新增，这里写成常量避免低版本反射）
+    private static final int FGS_TYPE_SPECIAL_USE = 1073741824;
 
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothLeAdvertiser advertiser;
     private AdvertiseCallback advertiseCallback;
+    private PowerManager.WakeLock broadcastWakeLock;
     private Handler handler;
 
     private final Runnable autoStopRunnable = new Runnable() {
@@ -51,16 +61,23 @@ public class KeyBroadcastService extends Service {
         handler = new Handler(Looper.getMainLooper());
         BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         bluetoothAdapter = manager == null ? null : manager.getAdapter();
+        ensureNotificationChannel();
         NotificationWatchdogReceiver.schedule(this);
+        WatchdogJobService.schedule(this);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_SHOW : intent.getAction();
         if (action == null) action = ACTION_SHOW;
 
-        startForeground(NOTIFICATION_ID, buildNotification("待命", "小组件可解锁/停充/停止"));
+        if (!startForegroundCompat(buildNotification("待命", "小组件可解锁/停充/停止"))) {
+            // 前台服务没起来就不要再往下跑广播逻辑，交给闹钟通道稍后重试
+            NotificationWatchdogReceiver.scheduleSoon(this);
+            return START_NOT_STICKY;
+        }
         recordServiceHeartbeat(action);
         NotificationWatchdogReceiver.schedule(this);
+        WatchdogJobService.schedule(this);
 
         if (ACTION_UNLOCK.equals(action)) {
             startKeyBroadcast(false);
@@ -78,6 +95,7 @@ public class KeyBroadcastService extends Service {
 
     @Override public void onDestroy() {
         stopAdvertising(null);
+        releaseBroadcastWakeLock();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putLong("lastServiceDestroyedAt", System.currentTimeMillis())
                 .apply();
@@ -127,6 +145,8 @@ public class KeyBroadcastService extends Service {
             startAdvertising(payload, compatibleMode);
             String text = stopCharge ? "正在停充，10秒后停止" : "正在解锁，10秒后停止";
             notifyState("广播中", text);
+            // 锁屏/深度待机时保持 CPU 醒着，保证 10 秒后能按时停掉广播
+            acquireBroadcastWakeLock();
             handler.removeCallbacks(autoStopRunnable);
             handler.postDelayed(autoStopRunnable, BROADCAST_MS);
         } catch (Exception e) {
@@ -190,6 +210,7 @@ public class KeyBroadcastService extends Service {
                 handler.removeCallbacks(autoStopRunnable);
                 advertiseCallback = null;
                 advertiser = null;
+                releaseBroadcastWakeLock();
                 notifyState("广播启动失败", "错误码：" + errorCode);
             }
         };
@@ -205,34 +226,140 @@ public class KeyBroadcastService extends Service {
         }
         advertiseCallback = null;
         advertiser = null;
+        releaseBroadcastWakeLock();
         if (message != null) notifyState("待命", message);
     }
 
+    /** Android 8+ 必须有通知渠道，否则通知不会显示；渠道重要性用默认值，保证在 MagicOS 通知栏不被静默折叠。 */
+    private void ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        try {
+            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager == null) return;
+            if (manager.getNotificationChannel(CHANNEL_ID) != null) return;
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID, "蓝牙钥匙常驻状态", NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("显示蓝牙钥匙广播状态与操作结果");
+            channel.setShowBadge(false);
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            manager.createNotificationChannel(channel);
+        } catch (RuntimeException ignored) {}
+    }
+
+    /**
+     * Android 14+ 起前台服务必须带类型：
+     * 有蓝牙权限时用 connectedDevice，没有蓝牙权限时用 specialUse 兜底，避免 SecurityException 让服务起不来。
+     * 两次都失败时主动 stopSelf()，否则 startForegroundService 拉起的服务 5 秒内没进前台会被系统强杀。
+     *
+     * @return 是否成功进入前台
+     */
+    private boolean startForegroundCompat(Notification notification) {
+        if (Build.VERSION.SDK_INT < 29) {
+            try {
+                startForeground(NOTIFICATION_ID, notification);
+                return true;
+            } catch (RuntimeException e) {
+                recordForegroundError(e);
+                stopSelf();
+                return false;
+            }
+        }
+        int primary = Build.VERSION.SDK_INT >= 34 && !hasBluetoothRuntimePermissions()
+                ? FGS_TYPE_SPECIAL_USE
+                : ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+        RuntimeException firstError = tryStartForeground(notification, primary);
+        if (firstError == null) return true;
+        if (Build.VERSION.SDK_INT >= 34 && primary != FGS_TYPE_SPECIAL_USE) {
+            RuntimeException secondError = tryStartForeground(notification, FGS_TYPE_SPECIAL_USE);
+            if (secondError == null) return true;
+            firstError = secondError;
+        }
+        // 只有两种类型都起不来才记录，避免一次瞬时失败在首页留下 24 小时的假阳性
+        recordForegroundError(firstError);
+        stopSelf();
+        return false;
+    }
+
+    /** 成功返回 null，失败返回捕获到的异常（不在这里落盘）。 */
+    private RuntimeException tryStartForeground(Notification notification, int type) {
+        try {
+            startForeground(NOTIFICATION_ID, notification, type);
+            return null;
+        } catch (RuntimeException e) {
+            return e;
+        }
+    }
+
+    private void recordForegroundError(RuntimeException error) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString("lastForegroundError", safeMessage(error))
+                .putLong("lastForegroundErrorAt", System.currentTimeMillis())
+                .apply();
+    }
+
+    private void acquireBroadcastWakeLock() {
+        try {
+            if (broadcastWakeLock == null) {
+                PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (powerManager == null) return;
+                broadcastWakeLock = powerManager.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK, "poersmart:ble_broadcast");
+                broadcastWakeLock.setReferenceCounted(false);
+            }
+            broadcastWakeLock.acquire(WAKE_LOCK_TIMEOUT_MS);
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void releaseBroadcastWakeLock() {
+        try {
+            if (broadcastWakeLock != null && broadcastWakeLock.isHeld()) {
+                broadcastWakeLock.release();
+            }
+        } catch (RuntimeException ignored) {}
+    }
+
     private Notification buildNotification(String state, String text) {
+        ensureNotificationChannel();
         PendingIntent open = PendingIntent.getActivity(this, 1,
                 new Intent(this, MainActivity.class), pendingIntentFlags());
 
         RemoteViews compact = buildCompactNotificationView(state, text);
         compact.setOnClickPendingIntent(R.id.notification_root, open);
 
-        Notification.Builder builder = new Notification.Builder(this)
-                .setSmallIcon(R.drawable.ic_notification)
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+        builder.setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(APP_TITLE)
                 .setContentText(text)
                 .setSubText(state)
                 .setContentIntent(open)
-                .setContent(compact)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
-                .setPriority(Notification.PRIORITY_HIGH)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_SERVICE);
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        } else {
+            builder.setPriority(Notification.PRIORITY_HIGH);
+        }
         if (Build.VERSION.SDK_INT >= 21) {
             builder.setColor(0xff1a73e8);
         }
+        if (Build.VERSION.SDK_INT >= 24) {
+            // Android 12+ 会把自定义视图放进系统模板，折叠/展开都用同一份自定义视图
+            builder.setCustomContentView(compact);
+            builder.setCustomBigContentView(compact);
+        } else {
+            builder.setContent(compact);
+        }
         Notification notification = builder.build();
-        notification.contentView = compact;
+        if (Build.VERSION.SDK_INT < 24) {
+            notification.contentView = compact;
+        }
         return notification;
     }
 
@@ -244,7 +371,7 @@ public class KeyBroadcastService extends Service {
     }
 
     private void notifyState(String state, String text) {
-        startForeground(NOTIFICATION_ID, buildNotification(state, text));
+        startForegroundCompat(buildNotification(state, text));
     }
 
     private int pendingIntentFlags() {
@@ -259,6 +386,8 @@ public class KeyBroadcastService extends Service {
                 .putString("lastServiceAction", action)
                 .remove("lastWatchdogError")
                 .remove("lastWatchdogErrorAt")
+                .remove("lastForegroundError")
+                .remove("lastForegroundErrorAt")
                 .apply();
     }
 

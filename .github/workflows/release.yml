@@ -20,12 +20,12 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Install Android platform and build tools
-        run: sdkmanager "platforms;android-23" "build-tools;28.0.3"
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Build APK
         env:
-          ANDROID_JAR: ${{ env.ANDROID_HOME }}/platforms/android-23/android.jar
-          BUILD_TOOLS: ${{ env.ANDROID_HOME }}/build-tools/28.0.3
+          ANDROID_JAR: ${{ env.ANDROID_HOME }}/platforms/android-36/android.jar
+          BUILD_TOOLS: ${{ env.ANDROID_HOME }}/build-tools/36.0.0
           REQUIRE_SIGNING_SECRET: "1"
           SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}

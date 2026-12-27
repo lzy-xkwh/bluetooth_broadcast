@@ -24,6 +24,10 @@ public class KeyWidgetProvider extends AppWidgetProvider {
     private PendingIntent serviceIntent(Context context, String action, int requestCode) {
         Intent intent = new Intent(context, KeyBroadcastService.class);
         intent.setAction(action);
+        if (Build.VERSION.SDK_INT >= 26) {
+            // 用 getForegroundService 才能让系统允许“从桌面小组件点击”拉起前台服务
+            return PendingIntent.getForegroundService(context, requestCode, intent, pendingIntentFlags());
+        }
         return PendingIntent.getService(context, requestCode, intent, pendingIntentFlags());
     }
 

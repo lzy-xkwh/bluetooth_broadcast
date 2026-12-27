@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.poersmart.charge"
-    android:versionCode="22"
-    android:versionName="1.8.0-magic11">
+    android:versionCode="23"
+    android:versionName="1.9.0-magic11">
     <!-- MagicOS 11 基于 Android 17 (API 37)。Android 15 起安装器要求 targetSdk >= 24，
          这里直接对齐到 Android 16 (API 36)，避免老 targetSdk 被系统拒绝安装。 -->
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="36" />
@@ -34,6 +34,24 @@
     <queries>
         <package android:name="com.hihonor.systemmanager" />
         <package android:name="com.huawei.systemmanager" />
+        <intent>
+            <action android:name="android.settings.APPLICATION_DETAILS_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.APPLICATION_NOTIFICATION_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.REQUEST_SCHEDULE_EXACT_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.NOTIFICATION_LISTENER_SETTINGS" />
+        </intent>
     </queries>
 
     <application
@@ -51,6 +69,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".HelpActivity"
+            android:label="帮助与诊断"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
         <!-- connectedDevice：BLE 广播常驻服务类型；specialUse 作为未授予蓝牙权限时的兜底类型，
              避免 Android 14+ 因类型权限校验失败导致服务起不来。 -->
         <service

@@ -3,25 +3,19 @@ package com.poersmart.charge;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
@@ -57,7 +51,7 @@ public class MainActivity extends Activity {
     private CheckBox bluetoothCompatibleModeCheck;
     private Spinner deviceTypeSpinner;
     private TextView statusText;
-    private TextView uuidText;
+    private TextView actionText;
     private TextView savedConfigText;
     private Button unlockButton;
     private Button stopChargeButton;
@@ -103,14 +97,8 @@ public class MainActivity extends Activity {
         title.setTextSize(22);
         title.setGravity(Gravity.CENTER_HORIZONTAL);
         title.setTextColor(0xff202124);
+        title.setPadding(0, 0, 0, dp(14));
         root.addView(title, fullWidth());
-
-        TextView hint = new TextView(this);
-        hint.setText("保存充电桩信息后，可手动、小组件或车主 App 自动化通知触发 10 秒广播。");
-        hint.setTextSize(14);
-        hint.setTextColor(0xff5f6368);
-        hint.setPadding(0, dp(12), 0, dp(18));
-        root.addView(hint, fullWidth());
 
         root.addView(section("状态与操作"));
 
@@ -121,12 +109,11 @@ public class MainActivity extends Activity {
         statusText.setBackground(statusBackground(0xffffffff, 0xffdadce0));
         root.addView(statusText, fullWidth());
 
-        uuidText = new TextView(this);
-        uuidText.setTextSize(13);
-        uuidText.setTextColor(0xff5f6368);
-        uuidText.setTextIsSelectable(true);
-        uuidText.setPadding(0, dp(8), 0, dp(4));
-        root.addView(uuidText, fullWidth());
+        actionText = new TextView(this);
+        actionText.setTextSize(13);
+        actionText.setTextColor(0xff5f6368);
+        actionText.setPadding(0, dp(8), 0, dp(2));
+        root.addView(actionText, fullWidth());
 
         unlockButton = new Button(this);
         unlockButton.setText("解锁/启动充电");
@@ -157,105 +144,11 @@ public class MainActivity extends Activity {
         stopBroadcastButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (startServiceAction(KeyBroadcastService.ACTION_STOP_BROADCAST)) {
-                    statusText.setText("已请求停止广播，请查看通知栏状态");
+                    actionText.setText("已请求停止广播，请查看通知栏状态");
                 }
             }
         });
         root.addView(stopBroadcastButton, buttonLayout());
-
-        Button checkButton = new Button(this);
-        checkButton.setText("检测蓝牙广播能力");
-        checkButton.setAllCaps(false);
-        styleButton(checkButton, 0xffffffff, 0xff3c4043, 0xffdadce0);
-        checkButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                updateCapabilityStatus();
-            }
-        });
-        root.addView(checkButton, buttonLayout());
-
-        Button shortcutButton = new Button(this);
-        shortcutButton.setText("刷新常驻通知");
-        shortcutButton.setAllCaps(false);
-        styleButton(shortcutButton, 0xffffffff, 0xff3c4043, 0xffdadce0);
-        shortcutButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                savePrefs();
-                clearInputFocus();
-                startShortcutService();
-                toast("常驻通知已刷新");
-            }
-        });
-        root.addView(shortcutButton, buttonLayout());
-
-        root.addView(section("系统保活与权限（MagicOS 11）"));
-
-        TextView keepAliveHint = new TextView(this);
-        keepAliveHint.setText("MagicOS 11 对后台管控较严，建议按顺序完成以下四项：\n"
-                + "1. 应用启动管理里关闭“自动管理”，打开“允许自启动 / 允许关联启动 / 允许后台活动”；\n"
-                + "2. 电池优化设为“不允许”，并允许“闹钟和提醒”；\n"
-                + "3. 通知管理里允许本应用通知，不要设为静默通知；\n"
-                + "4. 在最近任务卡片下拉加锁。");
-        keepAliveHint.setTextSize(13);
-        keepAliveHint.setTextColor(0xff3c4043);
-        keepAliveHint.setPadding(dp(12), dp(10), dp(12), dp(10));
-        keepAliveHint.setBackground(statusBackground(0xffffffff, 0xffdadce0));
-        root.addView(keepAliveHint, fullWidth());
-
-        Button autoStartButton = new Button(this);
-        autoStartButton.setText("打开自启动管理");
-        autoStartButton.setAllCaps(false);
-        styleButton(autoStartButton, 0xffffffff, 0xff3c4043, 0xffdadce0);
-        autoStartButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                openAutoStartSettings();
-            }
-        });
-        root.addView(autoStartButton, buttonLayout());
-
-        Button batteryButton = new Button(this);
-        batteryButton.setText("设置电池优化为不限制");
-        batteryButton.setAllCaps(false);
-        styleButton(batteryButton, 0xffffffff, 0xff3c4043, 0xffdadce0);
-        batteryButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                openBatteryOptimizationSettings();
-            }
-        });
-        root.addView(batteryButton, buttonLayout());
-
-        Button exactAlarmButton = new Button(this);
-        exactAlarmButton.setText("允许闹钟和提醒（后台自恢复）");
-        exactAlarmButton.setAllCaps(false);
-        styleButton(exactAlarmButton, 0xffffffff, 0xff3c4043, 0xffdadce0);
-        exactAlarmButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                openExactAlarmSettings();
-            }
-        });
-        root.addView(exactAlarmButton, buttonLayout());
-
-        Button appNotificationButton = new Button(this);
-        appNotificationButton.setText("打开本应用通知设置");
-        appNotificationButton.setAllCaps(false);
-        styleButton(appNotificationButton, 0xffffffff, 0xff3c4043, 0xffdadce0);
-        appNotificationButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                openAppNotificationSettings();
-            }
-        });
-        root.addView(appNotificationButton, buttonLayout());
-
-        Button appDetailsButton = new Button(this);
-        appDetailsButton.setText("打开应用详情页");
-        appDetailsButton.setAllCaps(false);
-        styleButton(appDetailsButton, 0xffffffff, 0xff3c4043, 0xffdadce0);
-        appDetailsButton.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                openAppDetails();
-            }
-        });
-        root.addView(appDetailsButton, buttonLayout());
 
         root.addView(section("充电桩信息"));
 
@@ -427,9 +320,24 @@ public class MainActivity extends Activity {
         });
         root.addView(updateInstallButton, buttonLayout());
 
+        Button helpButton = new Button(this);
+        helpButton.setText("帮助与诊断");
+        helpButton.setAllCaps(false);
+        styleButton(helpButton, 0xffffffff, 0xff3c4043, 0xffdadce0);
+        helpButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                savePrefs();
+                clearInputFocus();
+                startActivity(new Intent(MainActivity.this, HelpActivity.class));
+            }
+        });
+        LinearLayout.LayoutParams helpLp = buttonLayout();
+        helpLp.topMargin = dp(24);
+        root.addView(helpButton, helpLp);
+
         setContentView(scroll);
-        applyLightSystemBars();
-        applyEdgeToEdgeInsets(scroll);
+        Ui.applyLightSystemBars(this);
+        Ui.applyEdgeToEdgeInsets(scroll);
         root.requestFocus();
     }
 
@@ -601,47 +509,16 @@ public class MainActivity extends Activity {
     }
 
     private void updateCapabilityStatus() {
-        String status;
         boolean ok = canAdvertise();
-        if (!hasBluetoothRuntimePermissions()) {
-            status = "不可用：请允许附近设备/蓝牙权限";
-        } else if (bluetoothAdapter == null) {
-            status = "不可用：设备没有蓝牙适配器";
-        } else {
-            try {
-                if (!bluetoothAdapter.isEnabled()) {
-                    status = "不可用：蓝牙未开启";
-                } else if (Build.VERSION.SDK_INT < 21) {
-                    status = "不可用：Android 版本过低，不支持 BLE 广播";
-                } else if (!bluetoothAdapter.isMultipleAdvertisementSupported()) {
-                    status = "不可用：此设备不支持 BLE 广播/Peripheral 模式";
-                } else if (bluetoothAdapter.getBluetoothLeAdvertiser() == null) {
-                    status = "不可用：无法获取 BLE 广播器";
-                } else {
-                    status = "可用：设备支持 BLE 广播";
-                }
-            } catch (SecurityException ignored) {
-                status = "不可用：系统拒绝蓝牙权限，请重新授权";
-                ok = false;
-            }
-        }
-        status += "\n通知监听：" + (isNotificationListenerEnabled() ? "已授权" : "未授权");
+        StringBuilder sb = new StringBuilder();
+        sb.append("蓝牙广播：").append(ok ? "可用" : Diag.capabilitySummary(this));
+        sb.append("\n通知监听：").append(Diag.isNotificationListenerEnabled(this) ? "已授权" : "未授权");
         if (Build.VERSION.SDK_INT >= 33) {
-            status += "，通知显示：" + (hasPermission(PERMISSION_POST_NOTIFICATIONS) ? "已允许" : "未允许");
+            sb.append("　通知显示：").append(hasPermission(PERMISSION_POST_NOTIFICATIONS) ? "已允许" : "未允许");
         }
-        status += "\n电池优化：" + (isIgnoringBatteryOptimizations() ? "已忽略（推荐）" : "仍受限（建议改为不允许）");
-        if (Build.VERSION.SDK_INT >= 31) {
-            status += "，精确闹钟：" + (canScheduleExactAlarms() ? "已允许" : "未允许（自恢复可能延后）");
-        }
-        status += "\n服务自恢复：已启用（" + NotificationWatchdogReceiver.intervalHours() + " 小时检查）";
-        status += "，最近运行：" + recentServiceHeartbeat();
-        String lastFailure = recentStartFailure();
-        if (lastFailure != null) status += "\n最近后台启动异常：" + lastFailure;
-        String lastNote = recentPref("lastStartNote", "lastStartNoteAt");
-        if (lastNote != null) status += "\n后台启动降级：" + lastNote;
-        String lastForeground = recentPref("lastForegroundError", "lastForegroundErrorAt");
-        if (lastForeground != null) status += "\n最近前台服务异常：" + lastForeground;
-        statusText.setText(status);
+        sb.append("\n后台自恢复：已启用");
+        sb.append("　保活：").append(Diag.keepAliveReady(this) ? "已完成" : "未完成（见帮助与诊断）");
+        statusText.setText(sb.toString());
         unlockButton.setEnabled(ok);
         stopChargeButton.setEnabled(ok);
     }
@@ -661,7 +538,7 @@ public class MainActivity extends Activity {
             }
             StringBuilder sb = new StringBuilder();
             sb.append("当前版本：").append(UpdateManager.describeCurrentVersion(this));
-            sb.append("\n最近检查：").append(UpdateManager.describeLastCheck(this));
+            sb.append("　最近检查：").append(UpdateManager.describeLastCheck(this));
             String pending = UpdateManager.pendingVersion(this);
             if (pending.length() > 0) {
                 sb.append("\n已下载 ").append(pending).append("，点“安装已下载的更新”即可升级");
@@ -706,201 +583,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    private boolean isNotificationListenerEnabled() {
-        try {
-            String enabled = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-            if (enabled == null) return false;
-            ComponentName mine = new ComponentName(this, XpengNotificationListenerService.class);
-            String flat = mine.flattenToString();
-            String shortFlat = mine.flattenToShortString();
-            return enabled.contains(flat) || enabled.contains(shortFlat) || enabled.contains(getPackageName());
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private String recentServiceHeartbeat() {
-        long last = getSharedPreferences(PREFS, MODE_PRIVATE).getLong("lastServiceHeartbeatAt", 0L);
-        if (last <= 0L) return "暂无记录";
-        long elapsed = Math.max(0L, System.currentTimeMillis() - last);
-        if (elapsed < 60000L) return "刚刚";
-        long minutes = elapsed / 60000L;
-        if (minutes < 60L) return minutes + " 分钟前";
-        long hours = minutes / 60L;
-        if (hours < 24L) return hours + " 小时前";
-        return (hours / 24L) + " 天前";
-    }
-
-    private String recentStartFailure() {
-        return recentPref("lastStartFailure", "lastStartFailureAt");
-    }
-
-    /** 读取 24 小时内写入的诊断信息，超过一天就不再打扰用户。 */
-    private String recentPref(String key, String timeKey) {
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        String message = prefs.getString(key, "");
-        long at = prefs.getLong(timeKey, 0L);
-        if (message == null || message.length() == 0 || at <= 0L) return null;
-        long elapsed = Math.max(0L, System.currentTimeMillis() - at);
-        if (elapsed > 24L * 60L * 60L * 1000L) return null;
-        long minutes = elapsed / 60000L;
-        String when = minutes < 1L ? "刚刚" : (minutes < 60L ? minutes + " 分钟前" : (minutes / 60L) + " 小时前");
-        return message + "（" + when + "）";
-    }
-
-    private boolean isIgnoringBatteryOptimizations() {
-        if (Build.VERSION.SDK_INT < 23) return true;
-        try {
-            PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            return powerManager != null && powerManager.isIgnoringBatteryOptimizations(getPackageName());
-        } catch (RuntimeException e) {
-            return false;
-        }
-    }
-
-    private boolean canScheduleExactAlarms() {
-        if (Build.VERSION.SDK_INT < 31) return true;
-        try {
-            android.app.AlarmManager alarmManager =
-                    (android.app.AlarmManager) getSystemService(Context.ALARM_SERVICE);
-            return alarmManager != null && alarmManager.canScheduleExactAlarms();
-        } catch (RuntimeException e) {
-            return false;
-        }
-    }
-
-    /**
-     * 打开系统/厂商的保活与权限页面。Android 11+ 有包可见性限制，
-     * 荣耀的组件名需要在 AndroidManifest 的 queries 里声明后才能被解析到。
-     */
-    private boolean openFirstAvailable(Intent... candidates) {
-        for (Intent intent : candidates) {
-            if (intent == null) continue;
-            try {
-                if (intent.resolveActivity(getPackageManager()) == null) continue;
-                startActivity(intent);
-                return true;
-            } catch (Exception ignored) {}
-        }
-        return false;
-    }
-
-    private void openAutoStartSettings() {
-        savePrefs();
-        Intent honor = new Intent().setComponent(new ComponentName("com.hihonor.systemmanager",
-                "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"));
-        Intent honorAlt = new Intent().setComponent(new ComponentName("com.hihonor.systemmanager",
-                "com.hihonor.systemmanager.appcontrol.activity.StartupAppControlActivity"));
-        Intent huawei = new Intent().setComponent(new ComponentName("com.huawei.systemmanager",
-                "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"));
-        Intent details = appDetailsIntent();
-        if (openFirstAvailable(honor, honorAlt, huawei)) {
-            toast("请关闭“自动管理”，并打开自启动 / 关联启动 / 后台活动");
-        } else if (openFirstAvailable(details)) {
-            toast("请进入“应用启动管理”关闭自动管理并允许后台活动");
-        } else {
-            toast("无法打开启动管理，请手动进入 设置 → 应用 → 应用启动管理");
-        }
-    }
-
-    private void openBatteryOptimizationSettings() {
-        if (isIgnoringBatteryOptimizations()) {
-            toast("当前已忽略电池优化");
-            return;
-        }
-        Intent request = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:" + getPackageName()));
-        Intent list = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-        if (!openFirstAvailable(request, list, appDetailsIntent())) {
-            toast("无法打开电池优化设置，请手动进入 设置 → 电池 → 更多电池设置");
-        }
-    }
-
-    private void openExactAlarmSettings() {
-        if (Build.VERSION.SDK_INT < 31) {
-            toast("当前系统不需要单独授权精确闹钟");
-            return;
-        }
-        if (canScheduleExactAlarms()) {
-            toast("已允许精确闹钟");
-            return;
-        }
-        Intent request = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                Uri.parse("package:" + getPackageName()));
-        if (!openFirstAvailable(request, appDetailsIntent())) {
-            toast("无法打开闹钟和提醒设置，请在应用详情页里允许“闹钟和提醒”");
-        }
-    }
-
-    private void openAppNotificationSettings() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
-            if (openFirstAvailable(intent, appDetailsIntent())) return;
-        }
-        if (!openFirstAvailable(appDetailsIntent())) {
-            toast("无法打开通知设置，请手动进入 设置 → 通知 → 应用通知管理");
-        }
-    }
-
-    private void openAppDetails() {
-        if (!openFirstAvailable(appDetailsIntent())) {
-            toast("无法打开应用详情页");
-        }
-    }
-
-    private Intent appDetailsIntent() {
-        return new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:" + getPackageName()));
-    }
-
-    private void applyLightSystemBars() {
-        try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                SystemBarsApi30.lightBars(getWindow());
-            } else if (Build.VERSION.SDK_INT >= 23) {
-                View decor = getWindow().getDecorView();
-                decor.setSystemUiVisibility(decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-            }
-        } catch (RuntimeException ignored) {}
-    }
-
-    /** Android 15 起强制 edge-to-edge，内容会顶到状态栏/导航栏下面，这里按系统栏与输入法内边距留白。 */
-    private void applyEdgeToEdgeInsets(final ScrollView target) {
-        target.setClipToPadding(false);
-        target.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                if (Build.VERSION.SDK_INT >= 30) {
-                    SystemBarsApi30.applyPadding(v, insets);
-                } else {
-                    v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                            insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-                }
-                return insets;
-            }
-        });
-        target.requestApplyInsets();
-    }
-
-    /** Android 11+ 才存在的 WindowInsets/Insets API 放在内部类里，避免低版本设备加载校验问题。 */
-    private static final class SystemBarsApi30 {
-        static void applyPadding(View view, WindowInsets insets) {
-            android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
-                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-        }
-
-        static void lightBars(Window window) {
-            WindowInsetsController controller = window.getInsetsController();
-            if (controller == null) return;
-            controller.setSystemBarsAppearance(
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-        }
-    }
-
     private boolean canAdvertise() {
         if (!hasBluetoothRuntimePermissions()) return false;
         try {
@@ -915,9 +597,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasBluetoothRuntimePermissions() {
-        return Build.VERSION.SDK_INT < 31
-                || (hasPermission(PERMISSION_BLUETOOTH_ADVERTISE)
-                && hasPermission(PERMISSION_BLUETOOTH_CONNECT));
+        return Diag.hasBluetoothRuntimePermissions(this);
     }
 
     private boolean hasPermission(String permission) {
@@ -943,18 +623,17 @@ public class MainActivity extends Activity {
 
             String action = stopCharge ? KeyBroadcastService.ACTION_STOP_CHARGE : KeyBroadcastService.ACTION_UNLOCK;
             if (!startServiceAction(action)) return;
-            uuidText.setText("广播由后台服务执行，通知栏会同步显示状态。");
-            statusText.setText("已请求" + (stopCharge ? "停止充电" : "解锁/启动") + "广播，10 秒后自动停止");
+            actionText.setText("已请求" + (stopCharge ? "停止充电" : "解锁/启动") + "广播，10 秒后自动停止");
         } catch (Exception e) {
             String message = safeMessage(e);
-            statusText.setText("失败：" + message);
+            actionText.setText("失败：" + message);
             toast(message);
         }
     }
 
     private boolean startServiceAction(String action) {
         if (ServiceStart.start(this, action, "ui")) return true;
-        statusText.setText("后台服务启动失败：系统拦截了本次启动，请检查自启动/电池优化设置");
+        actionText.setText("后台服务启动失败：系统拦截了本次启动，请到“帮助与诊断”检查自启动/电池优化设置");
         toast("后台服务启动失败");
         return false;
     }

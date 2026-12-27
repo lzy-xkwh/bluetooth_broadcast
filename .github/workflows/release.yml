@@ -16,22 +16,42 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android platform and build tools
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      # 不再依赖 android-actions/setup-android：直接下载 Google 官方 cmdline-tools，
+      # 自行安装 platform 与 build-tools，避免第三方 action 变动/抽风导致发版失败。
+      - name: Install Android SDK (platform 36 + build-tools 36)
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 \
+            -o /tmp/commandlinetools.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/commandlinetools.zip -d "$SDK_ROOT/cmdline-tools"
+          mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+            "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$SDK_ROOT/platforms/android-36/android.jar" >> "$GITHUB_ENV"
+          echo "BUILD_TOOLS=$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_ENV"
+          ls -l "$SDK_ROOT/platforms/android-36/android.jar" "$SDK_ROOT/build-tools/36.0.0/aapt2"
 
       - name: Build APK
         env:
-          ANDROID_JAR: ${{ env.ANDROID_HOME }}/platforms/android-36/android.jar
-          BUILD_TOOLS: ${{ env.ANDROID_HOME }}/build-tools/36.0.0
           REQUIRE_SIGNING_SECRET: "1"
           SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEYSTORE_PASS: ${{ secrets.SIGNING_KEYSTORE_PASS }}
           SIGNING_KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
         run: ./build_minimal.sh
+
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          "$BUILD_TOOLS/apksigner" verify --verbose build/apk/poersmart-car-key.apk
+          "$BUILD_TOOLS/aapt2" dump badging build/apk/poersmart-car-key.apk | head -5
+          cat build/apk/poersmart-car-key.apk.sha256
 
       - name: Upload APK to GitHub Release
         uses: softprops/action-gh-release@v2

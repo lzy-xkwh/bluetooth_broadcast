@@ -62,10 +62,14 @@ public class MainActivity extends Activity {
     private Button unlockButton;
     private Button stopChargeButton;
     private Button stopBroadcastButton;
+    private TextView updateStatusText;
+    private Button updateInstallButton;
+    private CheckBox autoUpdateCheck;
     private View focusAnchor;
 
     private BluetoothAdapter bluetoothAdapter;
     private boolean loadingPrefs;
+    private boolean updateCheckRunning;
     private int selectedDeviceType = 0;
 
     @Override public void onCreate(Bundle bundle) {
@@ -380,6 +384,49 @@ public class MainActivity extends Activity {
         });
         root.addView(notificationAccessButton, buttonLayout());
 
+        root.addView(section("版本与自动更新"));
+
+        updateStatusText = new TextView(this);
+        updateStatusText.setTextSize(14);
+        updateStatusText.setTextColor(0xff3c4043);
+        updateStatusText.setPadding(dp(12), dp(10), dp(12), dp(10));
+        updateStatusText.setBackground(statusBackground(0xffffffff, 0xffdadce0));
+        root.addView(updateStatusText, fullWidth());
+
+        autoUpdateCheck = new CheckBox(this);
+        autoUpdateCheck.setText("打开 App 时自动检查更新（约 12 小时一次）");
+        autoUpdateCheck.setTextSize(14);
+        autoUpdateCheck.setChecked(UpdateManager.autoUpdateEnabled(this));
+        autoUpdateCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                UpdateManager.setAutoUpdateEnabled(MainActivity.this, isChecked);
+            }
+        });
+        root.addView(autoUpdateCheck, fullWidth());
+
+        Button updateCheckButton = new Button(this);
+        updateCheckButton.setText("检查更新");
+        updateCheckButton.setAllCaps(false);
+        styleButton(updateCheckButton, 0xffffffff, 0xff1a73e8, 0xffd2e3fc);
+        updateCheckButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                savePrefs();
+                runUpdateCheck(true);
+            }
+        });
+        root.addView(updateCheckButton, buttonLayout());
+
+        updateInstallButton = new Button(this);
+        updateInstallButton.setText("安装已下载的更新");
+        updateInstallButton.setAllCaps(false);
+        styleButton(updateInstallButton, 0xff1a73e8, 0xffffffff, 0xff1a73e8);
+        updateInstallButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                UpdateManager.startInstall(MainActivity.this);
+            }
+        });
+        root.addView(updateInstallButton, buttonLayout());
+
         setContentView(scroll);
         applyLightSystemBars();
         applyEdgeToEdgeInsets(scroll);
@@ -602,6 +649,61 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (statusText != null) updateCapabilityStatus();
+        refreshUpdateSection(null);
+        maybeAutoCheckUpdate();
+    }
+
+    private void refreshUpdateSection(String extraLine) {
+        if (updateStatusText != null) {
+            if (updateCheckRunning && (extraLine == null || extraLine.length() == 0)) {
+                updateStatusText.setText("正在检查更新…");
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("当前版本：").append(UpdateManager.describeCurrentVersion(this));
+            sb.append("\n最近检查：").append(UpdateManager.describeLastCheck(this));
+            String pending = UpdateManager.pendingVersion(this);
+            if (pending.length() > 0) {
+                sb.append("\n已下载 ").append(pending).append("，点“安装已下载的更新”即可升级");
+            }
+            if (extraLine != null && extraLine.length() > 0) sb.append("\n").append(extraLine);
+            updateStatusText.setText(sb.toString());
+        }
+        if (updateInstallButton != null) {
+            updateInstallButton.setEnabled(UpdateManager.pendingVersion(this).length() > 0);
+        }
+    }
+
+    private void maybeAutoCheckUpdate() {
+        // 已经有下载好待安装的包时不再重复检查
+        if (UpdateManager.pendingVersion(this).length() > 0) return;
+        if (!UpdateManager.shouldAutoCheck(this)) return;
+        runUpdateCheck(false);
+    }
+
+    private void runUpdateCheck(final boolean manual) {
+        if (updateCheckRunning) {
+            toast("正在检查更新…");
+            return;
+        }
+        updateCheckRunning = true;
+        if (updateStatusText != null) updateStatusText.setText("正在检查更新…");
+        UpdateManager.checkForUpdate(this, new UpdateManager.Listener() {
+            @Override public void onProgress(String message) {
+                if (isFinishing() || isDestroyed()) return;
+                if (updateStatusText != null) updateStatusText.setText(message);
+            }
+
+            @Override public void onFinished(boolean updateReady, String message) {
+                updateCheckRunning = false;
+                // 回调可能发生在页面已关闭之后，避免操作已销毁的界面
+                if (isFinishing() || isDestroyed()) return;
+                refreshUpdateSection(message);
+                if (!manual) return;
+                toast(message);
+                if (updateReady) UpdateManager.startInstall(MainActivity.this);
+            }
+        });
     }
 
     private boolean isNotificationListenerEnabled() {

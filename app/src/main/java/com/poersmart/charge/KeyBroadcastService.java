@@ -21,7 +21,6 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
-import android.widget.RemoteViews;
 import android.widget.Toast;
 
 import java.util.Locale;
@@ -320,21 +319,19 @@ public class KeyBroadcastService extends Service {
         } catch (RuntimeException ignored) {}
     }
 
+    /**
+     * 直接使用系统标准通知模板：Android 12+ 会按当前主题（含 MagicOS 的深色 / 液态玻璃）自动配色。
+     * 不再套自定义 RemoteViews —— 自定义视图会被塞进系统卡片内部，出现一块突兀的浅色方块。
+     */
     private Notification buildNotification(String state, String text) {
         ensureNotificationChannel();
         PendingIntent open = PendingIntent.getActivity(this, 1,
                 new Intent(this, MainActivity.class), pendingIntentFlags());
 
-        RemoteViews compact = buildCompactNotificationView(state, text);
-        compact.setOnClickPendingIntent(R.id.notification_root, open);
-
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         builder.setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(APP_TITLE)
-                .setContentText(text)
-                .setSubText(state)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -342,32 +339,19 @@ public class KeyBroadcastService extends Service {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_SERVICE);
         if (Build.VERSION.SDK_INT >= 31) {
+            // Android 12+ 通知卡片顶部会显示“应用名”，标题直接放状态，避免应用名重复出现
+            builder.setContentTitle(state);
+            builder.setContentText(text);
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         } else {
+            builder.setContentTitle(APP_TITLE);
+            builder.setContentText(state + "：" + text);
             builder.setPriority(Notification.PRIORITY_HIGH);
         }
         if (Build.VERSION.SDK_INT >= 21) {
             builder.setColor(0xff1a73e8);
         }
-        if (Build.VERSION.SDK_INT >= 24) {
-            // Android 12+ 会把自定义视图放进系统模板，折叠/展开都用同一份自定义视图
-            builder.setCustomContentView(compact);
-            builder.setCustomBigContentView(compact);
-        } else {
-            builder.setContent(compact);
-        }
-        Notification notification = builder.build();
-        if (Build.VERSION.SDK_INT < 24) {
-            notification.contentView = compact;
-        }
-        return notification;
-    }
-
-    private RemoteViews buildCompactNotificationView(String state, String text) {
-        RemoteViews views = new RemoteViews(getPackageName(), R.layout.notification_compact);
-        views.setTextViewText(R.id.notification_text, text);
-        views.setTextViewText(R.id.notification_state, state);
-        return views;
+        return builder.build();
     }
 
     private void notifyState(String state, String text) {

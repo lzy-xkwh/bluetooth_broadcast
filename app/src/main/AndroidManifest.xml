@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.poersmart.charge"
-    android:versionCode="21"
-    android:versionName="1.7.0-magic11">
+    android:versionCode="22"
+    android:versionName="1.8.0-magic11">
     <!-- MagicOS 11 基于 Android 17 (API 37)。Android 15 起安装器要求 targetSdk >= 24，
          这里直接对齐到 Android 16 (API 36)，避免老 targetSdk 被系统拒绝安装。 -->
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="36" />
@@ -23,6 +23,10 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- 引导用户把本应用加入电池优化白名单 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- 应用内自动更新：只在打开 App 时访问 GitHub Release，不做后台轮询 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
@@ -91,5 +95,11 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".NotificationWatchdogReceiver" android:exported="false" />
+        <!-- 仅用于把内嵌下载好的更新包授权给系统安装程序读取 -->
+        <provider
+            android:name=".UpdateFileProvider"
+            android:authorities="com.poersmart.charge.updatefile"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -16,11 +16,13 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.widget.RemoteViews;
 import android.widget.Toast;
 
 import java.util.Locale;
@@ -320,23 +322,23 @@ public class KeyBroadcastService extends Service {
     }
 
     /**
-     * 直接使用系统标准通知模板：Android 12+ 会按当前主题（含 MagicOS 的深色 / 液态玻璃）自动配色。
-     * 不再套自定义 RemoteViews —— 自定义视图会被塞进系统卡片内部，出现一块突兀的浅色方块。
-     */
-    /**
-     * 单行通知：状态和摘要合并成一行标题，不再设置第二行正文，
-     * 折叠态只有一行文字；颜色与圆角跟随系统主题。
+     * 单行常驻通知：折叠态只有一行，左边是摘要、最右边是状态。
+     * 为了把状态放到右侧用自定义 RemoteViews；背景透明、文字颜色按系统深/浅色主题切换。
+     * 标题只放状态本身，避免系统在不支持自定义视图时把摘要重复显示一遍。
      */
     private Notification buildNotification(String state, String text) {
         ensureNotificationChannel();
         PendingIntent open = PendingIntent.getActivity(this, 1,
                 new Intent(this, MainActivity.class), pendingIntentFlags());
 
+        RemoteViews line = buildLineView(state, text);
+        line.setOnClickPendingIntent(R.id.notification_root, open);
+
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         builder.setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(singleLineText(state, text))
+                .setContentTitle(state == null ? "" : state)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -351,15 +353,29 @@ public class KeyBroadcastService extends Service {
         if (Build.VERSION.SDK_INT >= 21) {
             builder.setColor(0xff1a73e8);
         }
-        return builder.build();
+        if (Build.VERSION.SDK_INT >= 24) {
+            builder.setCustomContentView(line);
+            builder.setCustomBigContentView(line);
+        } else {
+            builder.setContent(line);
+        }
+        Notification notification = builder.build();
+        if (Build.VERSION.SDK_INT < 24) {
+            notification.contentView = line;
+        }
+        return notification;
     }
 
-    private static String singleLineText(String state, String text) {
-        boolean hasState = state != null && state.length() > 0;
-        boolean hasText = text != null && text.length() > 0;
-        if (hasState && hasText) return state + " · " + text;
-        if (hasState) return state;
-        return hasText ? text : APP_TITLE;
+    private RemoteViews buildLineView(String state, String text) {
+        RemoteViews views = new RemoteViews(getPackageName(), R.layout.notification_line);
+        boolean night = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        views.setTextViewText(R.id.notification_text, text == null ? "" : text);
+        views.setTextViewText(R.id.notification_state, state == null ? "" : state);
+        // 通知卡片底色由系统决定，深浅两种主题各配一套文字颜色
+        views.setTextColor(R.id.notification_text, night ? 0xffededed : 0xff3c4043);
+        views.setTextColor(R.id.notification_state, night ? 0xff8ab4f8 : 0xff1a73e8);
+        return views;
     }
 
     private void notifyState(String state, String text) {

@@ -33,12 +33,15 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 应用内更新：查 GitHub Release -> 下载 APK -> 校验 SHA-256 与签名 -> 交给系统安装。
- * 只在用户打开 App（或手动点“检查更新”）时访问网络，不做后台轮询。
+ * 应用内更新，三步都分开：检查（只查版本）、下载（用户确认后才下）、安装（用户确认后才装）。
+ * 下载后校验 SHA-256 与签名；打开“自动下载并安装”开关后才会自动走完后两步。
+ * 只在打开 App 或手动检查时访问网络，不做后台轮询。
  */
 final class UpdateManager {
     interface Listener {
         void onProgress(String message);
+        /** 已经有一个更新任务在跑，本次请求被忽略（调用方不要改自己的运行状态）。 */
+        void onBusy();
         void onFinished(boolean updateReady, String message);
     }
 
@@ -48,117 +51,188 @@ final class UpdateManager {
     private static final String APK_ASSET_NAME = "poersmart-car-key.apk";
     private static final String SHA_ASSET_NAME = "poersmart-car-key.apk.sha256";
     private static final String PENDING_VERSION_KEY = "pendingUpdateVersion";
+    private static final String AVAILABLE_VERSION_KEY = "availableUpdateVersion";
+    private static final String AVAILABLE_APK_URL_KEY = "availableUpdateApkUrl";
+    private static final String AVAILABLE_SHA_URL_KEY = "availableUpdateShaUrl";
+    private static final String AUTO_INSTALL_KEY = "autoUpdateInstall";
     private static final String LAST_CHECK_KEY = "lastUpdateCheckAt";
     private static final long AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L;
     private static final String USER_AGENT = "poersmart-car-key-updater";
-    private static final AtomicBoolean IN_FLIGHT = new AtomicBoolean(false);
+    private static final AtomicBoolean BUSY = new AtomicBoolean(false);
 
     private UpdateManager() {}
 
+    /** 只检查有没有新版本，不下载。发现新版本时把版本号与下载地址记下来。 */
     static void checkForUpdate(final Context context, final Listener listener) {
+        runTask(context, listener, "update-check", true, new Task() {
+            @Override public String run(Context appContext, Progress progress) throws Exception {
+                SharedPreferences prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                tidyStorage(appContext);
+
+                JSONObject release = new JSONObject(httpGet(API_LATEST_RELEASE));
+                String tag = release.optString("tag_name", "");
+                String apkUrl = null;
+                String shaUrl = null;
+                JSONArray assets = release.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject asset = assets.optJSONObject(i);
+                        if (asset == null) continue;
+                        String name = asset.optString("name", "");
+                        if (APK_ASSET_NAME.equals(name)) {
+                            apkUrl = asset.optString("browser_download_url", "");
+                        } else if (SHA_ASSET_NAME.equals(name)) {
+                            shaUrl = asset.optString("browser_download_url", "");
+                        }
+                    }
+                }
+                if (apkUrl == null || apkUrl.length() == 0) {
+                    throw new IOException("发布页里没有找到 APK 资源");
+                }
+
+                String localVersion = currentVersionName(appContext);
+                if (!isNewerVersion(tag, localVersion)) {
+                    prefs.edit()
+                            .remove(AVAILABLE_VERSION_KEY)
+                            .remove(AVAILABLE_APK_URL_KEY)
+                            .remove(AVAILABLE_SHA_URL_KEY)
+                            .apply();
+                    tidyStorage(appContext);
+                    return "CHECKED:" + "已是最新版本（" + localVersion + "）";
+                }
+                prefs.edit()
+                        .putString(AVAILABLE_VERSION_KEY, tag)
+                        .putString(AVAILABLE_APK_URL_KEY, apkUrl)
+                        .putString(AVAILABLE_SHA_URL_KEY, shaUrl == null ? "" : shaUrl)
+                        .apply();
+                String downloaded = pendingVersion(appContext);
+                if (downloaded.equals(tag)) {
+                    return "CHECKED:" + "已下载 " + tag + "，点“安装已下载的更新”升级";
+                }
+                return "NEW:" + "发现新版本 " + tag + "，点“下载更新”后才会开始下载";
+            }
+        });
+    }
+
+    /** 下载并校验已发现的新版本，必须由用户点击“下载更新”或开启自动安装后才会调用。 */
+    static void downloadUpdate(final Context context, final Listener listener) {
+        runTask(context, listener, "update-download", false, new Task() {
+            @Override public String run(Context appContext, Progress progress) throws Exception {
+                SharedPreferences prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                String tag = prefs.getString(AVAILABLE_VERSION_KEY, "");
+                String apkUrl = prefs.getString(AVAILABLE_APK_URL_KEY, "");
+                String shaUrl = prefs.getString(AVAILABLE_SHA_URL_KEY, "");
+                if (tag == null || tag.length() == 0 || apkUrl == null || apkUrl.length() == 0) {
+                    throw new IOException("没有待下载的新版本，请先点“检查更新”");
+                }
+                progress.report("正在下载 " + tag + "…");
+
+                File target = UpdateFileProvider.apkFile(appContext);
+                File dir = target.getParentFile();
+                if (dir != null && !dir.exists() && !dir.mkdirs()) {
+                    throw new IOException("无法创建更新目录");
+                }
+                File temp = new File(dir, UpdateFileProvider.APK_NAME + "." + System.nanoTime() + ".download");
+                downloadTo(apkUrl, temp);
+
+                String remoteSha = "";
+                if (shaUrl != null && shaUrl.length() > 0) {
+                    try {
+                        remoteSha = firstToken(httpGet(shaUrl)).toLowerCase(Locale.US);
+                    } catch (IOException shaError) {
+                        // 校验和文件偶尔拉不下来，此时以 APK 签名校验为准
+                        remoteSha = "";
+                    }
+                }
+                boolean checksumVerified = false;
+                if (remoteSha.length() == 64) {
+                    String actualSha = sha256(temp);
+                    if (!remoteSha.equals(actualSha)) {
+                        deleteQuietly(temp);
+                        throw new IOException("更新包校验和不匹配，已丢弃");
+                    }
+                    checksumVerified = true;
+                }
+
+                String problem = validatePackage(appContext, temp);
+                if (problem != null) {
+                    deleteQuietly(temp);
+                    throw new IOException(problem);
+                }
+                deleteQuietly(target);
+                if (!temp.renameTo(target)) throw new IOException("更新包保存失败");
+
+                prefs.edit().putString(PENDING_VERSION_KEY, tag).apply();
+                return "READY:" + "已下载 " + tag + "，" +
+                        (checksumVerified ? "SHA-256 与签名校验通过" : "签名校验通过（校验和不可用）");
+            }
+        });
+    }
+
+    private interface Task {
+        /** 返回 "CHECKED:/NEW:/READY:" + 文案。 */
+        String run(Context appContext, Progress progress) throws Exception;
+    }
+
+    private interface Progress {
+        void report(String message);
+    }
+
+    /** 把网络/文件操作放到后台线程，回调切回主线程；同一时间只允许一个任务在跑。 */
+    private static void runTask(final Context context, final Listener listener, final String threadName,
+                                final boolean recordCheckTime, final Task task) {
         final Context appContext = context.getApplicationContext();
         final Handler handler = new Handler(Looper.getMainLooper());
-        if (!IN_FLIGHT.compareAndSet(false, true)) {
-            // 已经有一次检查（含下载）在跑，避免两个线程同时写同一个更新包
+        if (!BUSY.compareAndSet(false, true)) {
             handler.post(new Runnable() {
                 @Override public void run() {
-                    if (listener != null) listener.onFinished(false, "正在检查更新，请稍候…");
+                    if (listener != null) listener.onBusy();
                 }
             });
             return;
         }
-        new Thread(new Runnable() {
+        Thread worker = new Thread(new Runnable() {
             @Override public void run() {
-                boolean ready = false;
+                boolean success = false;
                 String message;
                 try {
-                    SharedPreferences prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-                    cleanStaleDownloads(appContext);
-
-                    JSONObject release = new JSONObject(httpGet(API_LATEST_RELEASE));
-                    String tag = release.optString("tag_name", "");
-                    String apkUrl = null;
-                    String shaUrl = null;
-                    JSONArray assets = release.optJSONArray("assets");
-                    if (assets != null) {
-                        for (int i = 0; i < assets.length(); i++) {
-                            JSONObject asset = assets.optJSONObject(i);
-                            if (asset == null) continue;
-                            String name = asset.optString("name", "");
-                            if (APK_ASSET_NAME.equals(name)) {
-                                apkUrl = asset.optString("browser_download_url", "");
-                            } else if (SHA_ASSET_NAME.equals(name)) {
-                                shaUrl = asset.optString("browser_download_url", "");
-                            }
+                    String result = task.run(appContext, new Progress() {
+                        @Override public void report(final String text) {
+                            handler.post(new Runnable() {
+                                @Override public void run() {
+                                    if (listener != null) listener.onProgress(text);
+                                }
+                            });
                         }
-                    }
-                    if (apkUrl == null || apkUrl.length() == 0) {
-                        throw new IOException("发布页里没有找到 APK 资源");
-                    }
-
-                    String localVersion = currentVersionName(appContext);
-                    if (!isNewerVersion(tag, localVersion)) {
-                        deleteQuietly(UpdateFileProvider.apkFile(appContext));
-                        prefs.edit().remove(PENDING_VERSION_KEY).apply();
-                        message = "已是最新版本（" + localVersion + "）";
-                    } else {
-                        postProgress(handler, listener, "发现新版本 " + tag + "，正在下载…");
-                        File target = UpdateFileProvider.apkFile(appContext);
-                        File dir = target.getParentFile();
-                        if (dir != null && !dir.exists() && !dir.mkdirs()) {
-                            throw new IOException("无法创建更新目录");
-                        }
-                        File temp = new File(dir, UpdateFileProvider.APK_NAME + "." + System.nanoTime() + ".download");
-                        downloadTo(apkUrl, temp);
-
-                        String remoteSha = "";
-                        if (shaUrl != null && shaUrl.length() > 0) {
-                            try {
-                                remoteSha = firstToken(httpGet(shaUrl)).toLowerCase(Locale.US);
-                            } catch (IOException shaError) {
-                                // 校验和文件偶尔拉不下来，此时以 APK 签名校验为准
-                                remoteSha = "";
-                            }
-                        }
-                        boolean checksumVerified = false;
-                        if (remoteSha.length() == 64) {
-                            String actualSha = sha256(temp);
-                            if (!remoteSha.equals(actualSha)) {
-                                deleteQuietly(temp);
-                                throw new IOException("更新包校验和不匹配，已丢弃");
-                            }
-                            checksumVerified = true;
-                        }
-
-                        String problem = validatePackage(appContext, temp);
-                        if (problem != null) {
-                            deleteQuietly(temp);
-                            throw new IOException(problem);
-                        }
-                        deleteQuietly(target);
-                        if (!temp.renameTo(target)) throw new IOException("更新包保存失败");
-
-                        prefs.edit().putString(PENDING_VERSION_KEY, tag).apply();
-                        ready = true;
-                        message = "新版本 " + tag + " 已下载，"
-                                + (checksumVerified ? "SHA-256 与签名校验通过" : "签名校验通过（校验和不可用）");
-                    }
+                    });
+                    success = result != null && (result.startsWith("NEW:") || result.startsWith("READY:"));
+                    int sep = result == null ? -1 : result.indexOf(':');
+                    message = result == null ? "完成" : result.substring(sep + 1);
                 } catch (Exception e) {
-                    message = "检查更新失败：" + safeMessage(e);
+                    message = "操作失败：" + safeMessage(e);
                 }
-                appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                        .putLong(LAST_CHECK_KEY, System.currentTimeMillis())
-                        .apply();
-                IN_FLIGHT.set(false);
-                final boolean resultReady = ready;
+                if (recordCheckTime) {
+                    appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                            .putLong(LAST_CHECK_KEY, System.currentTimeMillis())
+                            .apply();
+                }
+                BUSY.set(false);
+                final boolean resultSuccess = success;
                 final String resultMessage = message;
                 handler.post(new Runnable() {
                     @Override public void run() {
-                        if (listener != null) listener.onFinished(resultReady, resultMessage);
+                        if (listener != null) listener.onFinished(resultSuccess, resultMessage);
                     }
                 });
             }
-        }, "update-check").start();
+        }, threadName);
+        try {
+            worker.start();
+        } catch (RuntimeException e) {
+            // 线程起不来（极端的资源不足）时不要让 BUSY 卡死
+            BUSY.set(false);
+            if (listener != null) listener.onFinished(false, "无法启动更新任务：" + safeMessage(e));
+        }
     }
 
     static boolean shouldAutoCheck(Context context) {
@@ -178,6 +252,18 @@ final class UpdateManager {
                 .apply();
     }
 
+    /** 自动下载并安装，默认关闭：默认情况下“是否下载”“是否安装”都由用户点按钮决定。 */
+    static boolean autoInstallEnabled(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(AUTO_INSTALL_KEY, false);
+    }
+
+    static void setAutoInstallEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(AUTO_INSTALL_KEY, enabled)
+                .apply();
+    }
+
     /** 是否已有下载并校验通过、等待安装的更新包；升级完成后残留的旧包会自动清理。 */
     static String pendingVersion(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -190,6 +276,29 @@ final class UpdateManager {
             return "";
         }
         return version;
+    }
+
+    /** 已经检查到、但用户还没点“下载更新”的新版本号；已经下载好的不在这里重复算。 */
+    static String availableVersion(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String version = prefs.getString(AVAILABLE_VERSION_KEY, "");
+        if (version == null || version.length() == 0) return "";
+        if (!isNewerVersion(version, currentVersionName(context))) return "";
+        if (pendingVersion(context).length() > 0) return "";
+        String apkUrl = prefs.getString(AVAILABLE_APK_URL_KEY, "");
+        if (apkUrl == null || apkUrl.length() == 0) return "";
+        return version;
+    }
+
+    /** 更新缓存占用了什么，给“帮助与诊断”页展示。 */
+    static String describeStorage(Context context) {
+        File apk = UpdateFileProvider.apkFile(context);
+        String pending = pendingVersion(context);
+        if (pending.length() > 0 && apk.exists()) {
+            long kb = Math.max(1L, apk.length() / 1024L);
+            return "已下载 " + pending + "（约 " + kb + " KB），安装完成后自动删除";
+        }
+        return "无缓存（临时下载文件会自动清理）";
     }
 
     static void discardPending(Context context) {
@@ -249,15 +358,6 @@ final class UpdateManager {
     }
 
     // ---------- 内部实现 ----------
-
-    private static void postProgress(Handler handler, final Listener listener, final String message) {
-        if (listener == null) return;
-        handler.post(new Runnable() {
-            @Override public void run() {
-                listener.onProgress(message);
-            }
-        });
-    }
 
     private static String httpGet(String url) throws IOException {
         HttpURLConnection connection = null;
@@ -464,14 +564,49 @@ final class UpdateManager {
         context.startActivity(target);
     }
 
-    /** 清掉上次被中断留下的半成品下载文件。 */
-    private static void cleanStaleDownloads(Context context) {
-        File dir = UpdateFileProvider.apkFile(context).getParentFile();
+    /**
+     * 清理更新缓存：
+     * 1. 删掉上次被中断留下的半成品 .download 临时文件；
+     * 2. 已下载的更新包如果版本已经不高于当前版本（说明装完了）或没有待安装版本，一并删掉。
+     */
+    static boolean isBusy() {
+        return BUSY.get();
+    }
+
+    /** 后台清理更新缓存；有更新任务在跑时直接跳过。 */
+    static void tidyAsync(Context context) {
+        final Context appContext = context.getApplicationContext();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                if (BUSY.get()) return;
+                tidyStorage(appContext);
+            }
+        }, "update-tidy").start();
+    }
+
+    static void tidyStorage(Context context) {
+        File target = UpdateFileProvider.apkFile(context);
+        File dir = target.getParentFile();
         if (dir == null || !dir.isDirectory()) return;
+        long now = System.currentTimeMillis();
         File[] files = dir.listFiles();
-        if (files == null) return;
-        for (File file : files) {
-            if (file != null && file.getName().endsWith(".download")) deleteQuietly(file);
+        if (files != null) {
+            for (File file : files) {
+                if (file == null || !file.getName().endsWith(".download")) continue;
+                // 10 分钟内还在写的临时文件可能正在下载，先不动它
+                if (now - file.lastModified() < 10L * 60L * 1000L) continue;
+                deleteQuietly(file);
+            }
+        }
+        String pending = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(PENDING_VERSION_KEY, "");
+        boolean keep = pending != null && pending.length() > 0
+                && isNewerVersion(pending, currentVersionName(context));
+        if (!keep) {
+            deleteQuietly(target);
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .remove(PENDING_VERSION_KEY)
+                    .apply();
         }
     }
 

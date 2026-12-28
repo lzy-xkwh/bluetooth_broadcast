@@ -131,6 +131,7 @@ final class Diag {
         if (note != null) sb.append("\n后台启动降级：").append(note);
         String foreground = recentValue(context, "lastForegroundError", "lastForegroundErrorAt");
         if (foreground != null) sb.append("\n最近前台服务异常：").append(foreground);
+        sb.append("\n更新缓存：").append(UpdateManager.describeStorage(context));
         sb.append("\n当前版本：").append(UpdateManager.describeCurrentVersion(context));
         return sb.toString();
     }

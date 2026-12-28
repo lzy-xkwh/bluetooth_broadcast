@@ -58,7 +58,9 @@ public class MainActivity extends Activity {
     private Button stopBroadcastButton;
     private TextView updateStatusText;
     private Button updateInstallButton;
+    private Button updateDownloadButton;
     private CheckBox autoUpdateCheck;
+    private CheckBox autoInstallCheck;
     private View focusAnchor;
 
     private BluetoothAdapter bluetoothAdapter;
@@ -297,6 +299,17 @@ public class MainActivity extends Activity {
         });
         root.addView(autoUpdateCheck, fullWidth());
 
+        autoInstallCheck = new CheckBox(this);
+        autoInstallCheck.setText("自动下载并安装更新（默认关闭，由你决定是否更新）");
+        autoInstallCheck.setTextSize(14);
+        autoInstallCheck.setChecked(UpdateManager.autoInstallEnabled(this));
+        autoInstallCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                UpdateManager.setAutoInstallEnabled(MainActivity.this, isChecked);
+            }
+        });
+        root.addView(autoInstallCheck, fullWidth());
+
         Button updateCheckButton = new Button(this);
         updateCheckButton.setText("检查更新");
         updateCheckButton.setAllCaps(false);
@@ -308,6 +321,17 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(updateCheckButton, buttonLayout());
+
+        updateDownloadButton = new Button(this);
+        updateDownloadButton.setText("下载更新");
+        updateDownloadButton.setAllCaps(false);
+        styleButton(updateDownloadButton, 0xffffffff, 0xff1a73e8, 0xffd2e3fc);
+        updateDownloadButton.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                runUpdateDownload(true);
+            }
+        });
+        root.addView(updateDownloadButton, buttonLayout());
 
         updateInstallButton = new Button(this);
         updateInstallButton.setText("安装已下载的更新");
@@ -539,19 +563,28 @@ public class MainActivity extends Activity {
             StringBuilder sb = new StringBuilder();
             sb.append("当前版本：").append(UpdateManager.describeCurrentVersion(this));
             sb.append("　最近检查：").append(UpdateManager.describeLastCheck(this));
-            String pending = UpdateManager.pendingVersion(this);
-            if (pending.length() > 0) {
-                sb.append("\n已下载 ").append(pending).append("，点“安装已下载的更新”即可升级");
+            String downloaded = UpdateManager.pendingVersion(this);
+            String available = UpdateManager.availableVersion(this);
+            if (downloaded.length() > 0) {
+                sb.append("\n已下载 ").append(downloaded).append("，点“安装已下载的更新”升级");
+            } else if (available.length() > 0) {
+                sb.append("\n发现新版本 ").append(available).append("，点“下载更新”开始下载");
             }
             if (extraLine != null && extraLine.length() > 0) sb.append("\n").append(extraLine);
             updateStatusText.setText(sb.toString());
         }
-        if (updateInstallButton != null) {
-            updateInstallButton.setEnabled(UpdateManager.pendingVersion(this).length() > 0);
+        String downloaded = UpdateManager.pendingVersion(this);
+        if (updateInstallButton != null) updateInstallButton.setEnabled(downloaded.length() > 0);
+        if (updateDownloadButton != null) {
+            updateDownloadButton.setEnabled(downloaded.length() == 0
+                    && UpdateManager.availableVersion(this).length() > 0
+                    && !updateCheckRunning);
         }
     }
 
     private void maybeAutoCheckUpdate() {
+        // 每次进首页先在后台清理半成品下载和已装完的旧包
+        UpdateManager.tidyAsync(this);
         // 已经有下载好待安装的包时不再重复检查
         if (UpdateManager.pendingVersion(this).length() > 0) return;
         if (!UpdateManager.shouldAutoCheck(this)) return;
@@ -571,14 +604,56 @@ public class MainActivity extends Activity {
                 if (updateStatusText != null) updateStatusText.setText(message);
             }
 
-            @Override public void onFinished(boolean updateReady, String message) {
+            @Override public void onBusy() {
+                updateCheckRunning = false;
+                if (isFinishing() || isDestroyed()) return;
+                toast("正在处理上一个更新任务，请稍候…");
+                refreshUpdateSection(null);
+            }
+
+            @Override public void onFinished(boolean updateFound, String message) {
                 updateCheckRunning = false;
                 // 回调可能发生在页面已关闭之后，避免操作已销毁的界面
                 if (isFinishing() || isDestroyed()) return;
                 refreshUpdateSection(message);
-                if (!manual) return;
-                toast(message);
-                if (updateReady) UpdateManager.startInstall(MainActivity.this);
+                if (manual) toast(message);
+                // 默认到此为止，是否下载由用户点“下载更新”决定；只有开了开关才自动继续
+                if (updateFound && UpdateManager.autoInstallEnabled(MainActivity.this)) {
+                    runUpdateDownload(false);
+                }
+            }
+        });
+    }
+
+    private void runUpdateDownload(final boolean manual) {
+        if (updateCheckRunning) {
+            toast("正在处理，请稍候…");
+            return;
+        }
+        updateCheckRunning = true;
+        if (updateStatusText != null) updateStatusText.setText("正在下载更新…");
+        UpdateManager.downloadUpdate(this, new UpdateManager.Listener() {
+            @Override public void onProgress(String message) {
+                if (isFinishing() || isDestroyed()) return;
+                if (updateStatusText != null) updateStatusText.setText(message);
+            }
+
+            @Override public void onBusy() {
+                updateCheckRunning = false;
+                if (isFinishing() || isDestroyed()) return;
+                toast("正在处理上一个更新任务，请稍候…");
+                refreshUpdateSection(null);
+            }
+
+            @Override public void onFinished(boolean downloaded, String message) {
+                updateCheckRunning = false;
+                if (isFinishing() || isDestroyed()) return;
+                refreshUpdateSection(message);
+                if (manual) toast(message);
+                // 下载完成后同样不自动安装，除非用户打开了“自动下载并安装”
+                if (downloaded && UpdateManager.autoInstallEnabled(MainActivity.this)) {
+                    UpdateManager.startInstall(MainActivity.this);
+                }
             }
         });
     }

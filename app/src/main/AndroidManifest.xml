@@ -1,9 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.poersmart.charge"
-    android:versionCode="23"
-    android:versionName="1.9.0-magic11">
-    <!-- MagicOS 11 基于 Android 17 (API 37)。Android 15 起安装器要求 targetSdk >= 24，
-         这里直接对齐到 Android 16 (API 36)，避免老 targetSdk 被系统拒绝安装。 -->
+    android:versionCode="24"
+    android:versionName="1.9.1">
+    <!-- Android 15 起安装器要求 targetSdk >= 24，这里对齐到 Android 16 (API 36)，
+         新系统（含 Android 17 / MagicOS 11）也能正常安装；minSdk 21，仍支持 Android 5.0+。 -->
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="36" />
 
     <!-- Android 11 及以下使用旧蓝牙权限；Android 12+ 改用 BLUETOOTH_ADVERTISE/CONNECT 运行时权限 -->

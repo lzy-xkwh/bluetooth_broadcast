@@ -323,6 +323,10 @@ public class KeyBroadcastService extends Service {
      * 直接使用系统标准通知模板：Android 12+ 会按当前主题（含 MagicOS 的深色 / 液态玻璃）自动配色。
      * 不再套自定义 RemoteViews —— 自定义视图会被塞进系统卡片内部，出现一块突兀的浅色方块。
      */
+    /**
+     * 单行通知：状态和摘要合并成一行标题，不再设置第二行正文，
+     * 折叠态只有一行文字；颜色与圆角跟随系统主题。
+     */
     private Notification buildNotification(String state, String text) {
         ensureNotificationChannel();
         PendingIntent open = PendingIntent.getActivity(this, 1,
@@ -332,6 +336,7 @@ public class KeyBroadcastService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         builder.setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(singleLineText(state, text))
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -339,19 +344,22 @@ public class KeyBroadcastService extends Service {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_SERVICE);
         if (Build.VERSION.SDK_INT >= 31) {
-            // Android 12+ 通知卡片顶部会显示“应用名”，标题直接放状态，避免应用名重复出现
-            builder.setContentTitle(state);
-            builder.setContentText(text);
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         } else {
-            builder.setContentTitle(APP_TITLE);
-            builder.setContentText(state + "：" + text);
             builder.setPriority(Notification.PRIORITY_HIGH);
         }
         if (Build.VERSION.SDK_INT >= 21) {
             builder.setColor(0xff1a73e8);
         }
         return builder.build();
+    }
+
+    private static String singleLineText(String state, String text) {
+        boolean hasState = state != null && state.length() > 0;
+        boolean hasText = text != null && text.length() > 0;
+        if (hasState && hasText) return state + " · " + text;
+        if (hasState) return state;
+        return hasText ? text : APP_TITLE;
     }
 
     private void notifyState(String state, String text) {

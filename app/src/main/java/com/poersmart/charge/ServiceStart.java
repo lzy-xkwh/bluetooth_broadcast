@@ -10,7 +10,7 @@ import android.os.Build;
  *
  * Android 8+ 不允许后台直接 startService，Android 12+ 又不允许后台随意创建前台服务，
  * 所以这里按 前台服务 -> 普通服务 -> 精确闹钟唤醒 的顺序降级，
- * 让 MagicOS 11（Android 17）上各种触发路径尽量都能把常驻服务拉起来。
+ * 让高版本 Android（含 Android 17 / MagicOS 11）上各种触发路径尽量都能把常驻服务拉起来。
  */
 final class ServiceStart {
     private static final String PREFS = "poersmart_key";

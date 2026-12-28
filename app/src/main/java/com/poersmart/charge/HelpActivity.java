@@ -53,8 +53,8 @@ public class HelpActivity extends Activity {
                 + "3. 备用触发：桌面小组件“解锁”按钮。\n"
                 + "4. 手动兜底：首页“解锁/启动充电”。"));
 
-        root.addView(section("MagicOS 11 保活设置"));
-        root.addView(paragraph("这些开关系统不允许 App 自己查询或修改，需要手动完成：\n"
+        root.addView(section("后台保活设置"));
+        root.addView(paragraph("以下以荣耀 MagicOS 为例，其它品牌同理（在设置里找“自启动”“电池优化 / 后台运行”“通知管理”）。这些开关系统不允许 App 自己查询或修改，需要手动完成：\n"
                 + "1. 应用启动管理：关闭“自动管理”，打开“允许自启动 / 允许关联启动 / 允许后台活动”。\n"
                 + "2. 电池优化：设为“不允许”。\n"
                 + "3. 闹钟和提醒：允许，后台自恢复才会准时。\n"
